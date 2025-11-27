@@ -1,0 +1,263 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Business/Tenant - each customer who buys your SaaS
+model Business {
+  id              String   @id @default(uuid())
+  name            String
+  slug            String   @unique // e.g., "lanka-homes" for subdomain/routing
+  businessType    String   @default("general") // real_estate, retail, restaurant, services, etc.
+  businessDesc    String?  @db.Text // Custom business description for AI context
+  whatsappPhoneId String? // Meta WhatsApp Phone Number ID
+  whatsappToken   String? // Encrypted access token
+  baileysConnected Boolean @default(false) // Baileys (unofficial) connection status
+  baileysPhone    String?  // Phone number connected via Baileys
+  connectionType  String   @default("official") // "official" or "baileys"
+  botPersona      String   @default("Sales Agent")
+  botTone         String   @default("friendly") // friendly, professional, casual, persuasive
+  primaryLanguage String   @default("bilingual") // english, sinhala, bilingual
+  salesGoals      String?  // JSON string of goals: site_visit, video_call, quote_request, etc.
+  welcomeMessage  String?
+  knowledgeBase   String?  @db.Text // Custom knowledge/FAQ for AI context
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  users         User[]
+  inventory     InventoryItem[]
+  chats         Chat[]
+  leads         Lead[]
+  knowledgeDocs KnowledgeDoc[]
+  bookings      Booking[]
+}
+
+// Users who can access a business dashboard
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(MEMBER)
+  businessId   String
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([businessId])
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+// Product/Service catalog for the AI to recommend
+model InventoryItem {
+  id          String   @id @default(uuid())
+  name        String
+  location    String?
+  price       String
+  type        String
+  features    String?
+  suitability String?
+  isActive    Boolean  @default(true)
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([businessId])
+}
+
+// WhatsApp conversation thread
+model Chat {
+  id              String     @id @default(uuid())
+  whatsappChatId  String?    // WhatsApp's conversation ID
+  customerPhone   String
+  customerName    String?
+  status          ChatStatus @default(ACTIVE)
+  isHumanTakeover Boolean    @default(false) // Human agent has taken over
+  sentiment       String?    // positive, neutral, negative, frustrated
+  sentimentScore  Int?       // -100 to 100
+  needsAttention  Boolean    @default(false) // Flag for urgent human review
+  followUpCount   Int        @default(0) // Number of follow-ups sent
+  lastCustomerMessageAt DateTime? // When customer last messaged
+  lastFollowUpAt  DateTime?  // When last follow-up was sent
+  businessId      String
+  business        Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  leadId          String?    @unique
+  lead            Lead?      @relation(fields: [leadId], references: [id])
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  messages Message[]
+  bookings Booking[]
+
+  @@unique([businessId, customerPhone])
+  @@index([businessId])
+}
+
+enum ChatStatus {
+  ACTIVE
+  WAITING
+  CLOSED
+  HUMAN_TAKEOVER
+}
+
+// Individual messages in a chat
+model Message {
+  id            String        @id @default(uuid())
+  chatId        String
+  chat          Chat          @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  content       String        @db.Text
+  messageType   MessageType   @default(TEXT)
+  mediaUrl      String?       // URL for images/audio/video
+  transcription String?       @db.Text // Transcribed text from voice notes
+  imageAnalysis String?       @db.Text // AI analysis of images
+  sender        MessageSender
+  status        MessageStatus @default(SENT)
+  sentiment     String?       // positive, neutral, negative
+  metadata      Json?         // For WhatsApp message IDs, etc.
+  createdAt     DateTime      @default(now())
+
+  @@index([chatId])
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  AUDIO
+  VIDEO
+  DOCUMENT
+  LOCATION
+  STICKER
+}
+
+enum MessageSender {
+  CUSTOMER
+  AGENT
+  SYSTEM
+  HUMAN
+}
+
+enum MessageStatus {
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+// Qualified leads extracted from conversations
+model Lead {
+  id          String     @id @default(uuid())
+  name        String
+  phone       String
+  email       String?
+  budget      String?
+  interest    String?    // What product/service they're interested in
+  status      LeadStatus @default(NEW)
+  confidence  Int        @default(0) // AI confidence score 0-100
+  notes       String?
+  businessId  String
+  business    Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  chat        Chat?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([businessId])
+}
+
+enum LeadStatus {
+  NEW
+  HOT
+  WARM
+  COLD
+  CONVERTED
+  LOST
+}
+
+// Knowledge base documents for AI context
+model KnowledgeDoc {
+  id         String   @id @default(uuid())
+  title      String
+  content    String   @db.Text
+  docType    String   @default("text") // text, faq, policy, pricing
+  isActive   Boolean  @default(true)
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([businessId])
+}
+
+// Human takeover alerts
+model TakeoverAlert {
+  id         String   @id @default(uuid())
+  chatId     String
+  reason     String   // frustrated_customer, explicit_request, low_sentiment, complex_query
+  message    String?
+  isResolved Boolean  @default(false)
+  resolvedBy String?
+  resolvedAt DateTime?
+  businessId String
+  createdAt  DateTime @default(now())
+
+  @@index([businessId])
+  @@index([chatId])
+}
+
+// Bookings/Orders/Appointments detected by AI
+model Booking {
+  id              String        @id @default(uuid())
+  chatId          String
+  chat            Chat          @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  businessId      String
+  business        Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customerName    String?
+  customerPhone   String
+  bookingType     BookingType   // ORDER, APPOINTMENT, SITE_VISIT, TABLE_BOOKING, etc.
+  status          BookingStatus @default(PENDING)
+  scheduledDate   DateTime?     // When the booking/appointment is for
+  scheduledTime   String?       // Time slot if applicable
+  items           String?       @db.Text // JSON: items ordered or service requested
+  totalAmount     String?       // Price if applicable
+  notes           String?       @db.Text // AI extracted notes
+  confirmedAt     DateTime?     // When business confirmed
+  completedAt     DateTime?     // When fulfilled
+  cancelledAt     DateTime?
+  cancelReason    String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([businessId])
+  @@index([chatId])
+  @@index([status])
+}
+
+enum BookingType {
+  ORDER           // Product order
+  APPOINTMENT     // Service appointment
+  SITE_VISIT      // Property viewing
+  TABLE_BOOKING   // Restaurant reservation
+  TEST_DRIVE      // Vehicle test drive
+  CONSULTATION    // Free consultation
+  DEMO_CLASS      // Trial class
+  CALLBACK        // Callback request
+  CUSTOM          // Other
+}
+
+enum BookingStatus {
+  PENDING         // AI detected, awaiting business confirmation
+  CONFIRMED       // Business confirmed
+  IN_PROGRESS     // Being fulfilled
+  COMPLETED       // Done
+  CANCELLED       // Cancelled
+  NO_SHOW         // Customer didn't show up
+}
